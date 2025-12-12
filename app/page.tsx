@@ -1,65 +1,155 @@
-import Image from "next/image";
+"use client";
+import { useState, useEffect } from "react";
+import { ethers } from "ethers";
+
+const CONTRACT_ADDRESS = "0xf01D6dF20833c83e530E6F9Cd6d14c4b968b3908";
+const SEPOLIA_CHAIN_ID = "0xaa36a7"; // Hex code for 11155111
+
+const ABI = [
+  {
+    "inputs": [],
+    "name": "getCandidates",
+    "outputs": [
+      {
+        "components": [
+          { "internalType": "string", "name": "name", "type": "string" },
+          { "internalType": "uint256", "name": "voteCount", "type": "uint256" }
+        ],
+        "internalType": "struct Voting.Candidate[]",
+        "name": "",
+        "type": "tuple[]"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [{ "internalType": "uint256", "name": "_candidateIndex", "type": "uint256" }],
+    "name": "vote",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  }
+];
 
 export default function Home() {
+  const [account, setAccount] = useState<string | null>(null);
+  const [candidates, setCandidates] = useState<any[]>([]);
+  const [status, setStatus] = useState("");
+  const [debugMsg, setDebugMsg] = useState("");
+
+  const checkConnection = async () => {
+    if (typeof window.ethereum === "undefined") return;
+
+    const provider = new ethers.BrowserProvider(window.ethereum);
+    const network = await provider.getNetwork();
+
+    // 1. Check Network
+    if (network.chainId.toString() !== "11155111") {
+      setDebugMsg(`⚠️ Wrong Network! You are on Chain ID ${network.chainId}. Switching to Sepolia...`);
+      try {
+        await window.ethereum.request({
+          method: "wallet_switchEthereumChain",
+          params: [{ chainId: SEPOLIA_CHAIN_ID }],
+        });
+      } catch (error: any) {
+        // This error code indicates that the chain has not been added to MetaMask.
+        if (error.code === 4902) {
+          setDebugMsg("⚠️ Sepolia not found in your wallet. Please add it.");
+        }
+        return;
+      }
+    }
+
+    // 2. Check if Contract Exists
+    const code = await provider.getCode(CONTRACT_ADDRESS);
+    if (code === "0x") {
+      setDebugMsg("🚨 CRITICAL ERROR: No Contract found at this address on Sepolia! Did you deploy to 'Remix VM' instead?");
+      return;
+    }
+
+    setDebugMsg("✅ Connected to Sepolia & Contract found.");
+    fetchCandidates(provider);
+  };
+
+  const connectWallet = async () => {
+    if (typeof window.ethereum !== "undefined") {
+      try {
+        const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+        setAccount(accounts[0]);
+        checkConnection();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  };
+
+  const fetchCandidates = async (provider?: any) => {
+    if (!provider) provider = new ethers.BrowserProvider(window.ethereum);
+    const contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, provider);
+    try {
+      const data = await contract.getCandidates();
+      setCandidates(data);
+    } catch (err) {
+      console.error("Fetch error:", err);
+    }
+  };
+
+  const vote = async (index: number) => {
+    if (!account) return alert("Please connect wallet first");
+    try {
+      setStatus("Voting...");
+      const provider = new ethers.BrowserProvider(window.ethereum);
+      const signer = await provider.getSigner();
+      const contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, signer);
+      const tx = await contract.vote(index);
+      await tx.wait();
+      setStatus("Vote Cast! Refreshing...");
+      fetchCandidates();
+    } catch (err: any) {
+      if (err.reason && err.reason.includes("already voted")) {
+        setStatus("Error: You have already voted.");
+      } else {
+        setStatus("Error: Transaction failed.");
+      }
+    }
+  };
+
+  useEffect(() => {
+    checkConnection();
+  }, []);
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+    <div style={{ padding: "50px", fontFamily: "sans-serif", textAlign: "center" }}>
+      <h1>🗳️ Decentralized Voting</h1>
+
+      <div style={{ padding: "10px", background: "#f0f0f0", marginBottom: "20px", color: "#333" }}>
+        <strong>Debug Status:</strong> {debugMsg || "Initializing..."}
+      </div>
+
+      {!account ? (
+        <button onClick={connectWallet} style={{ padding: "10px 20px", fontSize: "16px" }}>
+          Connect Wallet
+        </button>
+      ) : (
+        <p>Connected: {account.slice(0, 6)}...{account.slice(-4)}</p>
+      )}
+
+      <div style={{ marginTop: "30px" }}>
+        {candidates.map((candidate, index) => (
+          <div key={index} style={{ border: "1px solid #ddd", margin: "10px auto", padding: "10px", width: "300px", borderRadius: "8px" }}>
+            <h3>{candidate.name}</h3>
+            <p>Votes: {candidate.voteCount.toString()}</p>
+            <button
+              onClick={() => vote(index)}
+              style={{ backgroundColor: "#0070f3", color: "white", padding: "8px 16px", border: "none", borderRadius: "4px", cursor: "pointer" }}
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+              Vote for {candidate.name}
+            </button>
+          </div>
+        ))}
+      </div>
+      <p style={{ marginTop: "20px", color: "red" }}>{status}</p>
     </div>
   );
 }
