@@ -2,6 +2,12 @@
 import { useState, useEffect } from "react";
 import { ethers } from "ethers";
 
+declare global {
+  interface Window {
+    ethereum?: any;
+  }
+}
+
 const CONTRACT_ADDRESS = "0xf01D6dF20833c83e530E6F9Cd6d14c4b968b3908";
 const SEPOLIA_CHAIN_ID = "0xaa36a7"; // Hex code for 11155111
 
